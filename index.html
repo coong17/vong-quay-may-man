@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vòng quay may mắn</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,sans-serif;background:#14213d;color:#fff;padding:16px}
+  h1{text-align:center;margin:0 0 16px;font-size:1.6rem;user-select:none}
+  main{display:flex;flex-wrap:wrap;gap:24px;justify-content:center;align-items:flex-start}
+  .wheel{position:relative;width:min(560px,100%)}
+  canvas{width:100%;display:block;cursor:pointer}
+  .pointer{position:absolute;right:-4px;top:50%;transform:translateY(-50%);border-top:18px solid transparent;border-bottom:18px solid transparent;border-right:36px solid #fff;filter:drop-shadow(0 2px 3px #0008)}
+  aside{width:min(300px,100%);display:flex;flex-direction:column;gap:10px}
+  textarea,select,input{width:100%;font:inherit;padding:8px;border-radius:8px;border:0}
+  button{font:inherit;font-weight:600;padding:10px;border:0;border-radius:8px;background:#fca311;color:#14213d;cursor:pointer}
+  button:disabled{opacity:.5}
+  button.alt{background:#e5e5e5}
+  dialog{border:0;border-radius:14px;padding:24px;width:min(360px,92vw);text-align:center;color:#14213d}
+  dialog::backdrop{background:#000a}
+  #winner{font-size:2rem;margin:8px 0 16px;overflow-wrap:anywhere}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  #queue{text-align:left;padding-left:24px;max-height:160px;overflow:auto}
+</style>
+</head>
+<body>
+<h1 id="title">Vòng quay may mắn</h1>
+<main>
+  <div class="wheel">
+    <canvas id="cv" width="1000" height="1000"></canvas>
+    <div class="pointer"></div>
+  </div>
+  <aside>
+    <label for="names">Danh sách (mỗi dòng một tên)</label>
+    <textarea id="names" rows="12">An
+Bình
+Chi
+Dũng
+Giang
+Hà
+Khoa
+Linh</textarea>
+    <button id="spin">QUAY</button>
+    <button id="shuffle" class="alt">Xáo trộn</button>
+  </aside>
+</main>
+
+<dialog id="result">
+  <div>Người trúng là</div>
+  <div id="winner"></div>
+  <div class="row"><button id="remove" class="alt">Xóa tên này</button><button id="close">Đóng</button></div>
+</dialog>
+
+<dialog id="secret">
+  <h3>Sắp đặt kết quả</h3>
+  <p>Chọn lần lượt người sẽ trúng. Hết danh sách thì quay ngẫu nhiên.</p>
+  <select id="pick"></select>
+  <p class="row"><button id="add">Thêm</button><button id="clear" class="alt">Xóa hết</button></p>
+  <ol id="queue"></ol>
+  <button id="done" class="alt">Đóng</button>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const ctx = $('cv').getContext('2d');
+const COLORS = ['#e63946','#f4a261','#2a9d8f','#457b9d','#8e5ea2','#e9c46a'];
+const TAU = Math.PI * 2;
+let rot = 0, spinning = false, queue = [], last = -1;
+
+try { const s = localStorage.getItem('wheel-names'); if (s) $('names').value = s; } catch (e) {}
+
+const names = () => $('names').value.split('\n').map(s => s.trim()).filter(Boolean);
+
+function draw() {
+  const list = names(), n = list.length, c = 500, R = 490;
+  ctx.clearRect(0, 0, 1000, 1000);
+  const a = TAU / (n || 1);
+  list.forEach((name, i) => {
+    ctx.beginPath(); ctx.moveTo(c, c);
+    ctx.arc(c, c, R, rot + i * a, rot + (i + 1) * a); ctx.closePath();
+    let k = i % COLORS.length;
+    if (i === n - 1 && k === 0 && n > 1) k = 2;
+    ctx.fillStyle = COLORS[k]; ctx.fill();
+    ctx.save(); ctx.translate(c, c); ctx.rotate(rot + (i + .5) * a);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.max(14, Math.min(46, 300 * a))}px system-ui,sans-serif`;
+    ctx.fillText(name.length > 18 ? name.slice(0, 17) + '…' : name, R - 30, 0);
+    ctx.restore();
+  });
+  ctx.beginPath(); ctx.arc(c, c, 70, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill();
+}
+
+// Lấy tên sắp đặt đầu tiên còn trên vòng quay, nếu không có thì ngẫu nhiên
+function chooseIndex(list) {
+  for (let q = 0; q < queue.length; q++) {
+    const i = list.indexOf(queue[q]);
+    if (i >= 0) { queue.splice(q, 1); return i; }
+  }
+  return Math.floor(Math.random() * list.length);
+}
+
+function lock(v) {
+  spinning = v;
+  ['spin', 'shuffle', 'names'].forEach(id => $(id).disabled = v);
+}
+
+function spin() {
+  const list = names();
+  if (spinning || !list.length) return;
+  lock(true);
+  const i = chooseIndex(list), a = TAU / list.length;
+  const target = -(i + .1 + Math.random() * .8) * a;           // điểm dừng trong ô
+  const delta = (((target - rot) % TAU) + TAU) % TAU + TAU * 7; // thêm 7 vòng
+  const from = rot, start = performance.now(), dur = 6000;
+  requestAnimationFrame(function step(now) {
+    const t = Math.min(1, Math.max(0, (now - start) / dur));
+    rot = from + delta * (1 - Math.pow(1 - t, 4));
+    draw();
+    if (t < 1) return requestAnimationFrame(step);
+    lock(false);
+    last = i;
+    $('winner').textContent = list[i];
+    $('result').showModal();
+  });
+}
+
+$('spin').onclick = $('cv').onclick = spin;
+$('names').oninput = () => { draw(); try { localStorage.setItem('wheel-names', $('names').value); } catch (e) {} };
+$('shuffle').onclick = () => {
+  const l = names();
+  for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
+  $('names').value = l.join('\n'); $('names').oninput();
+};
+$('close').onclick = () => $('result').close();
+$('remove').onclick = () => {
+  const l = names(); l.splice(last, 1);
+  $('names').value = l.join('\n'); $('names').oninput(); $('result').close();
+};
+
+// Bảng bí mật: bấm Shift+K, hoặc chạm vào tiêu đề 5 lần
+function renderQueue() {
+  $('queue').replaceChildren(...queue.map(n => Object.assign(document.createElement('li'), { textContent: n })));
+}
+function openSecret() {
+  if (spinning || $('secret').open || $('result').open) return;
+  $('pick').replaceChildren(...[...new Set(names())].map(n => new Option(n, n)));
+  renderQueue(); $('secret').showModal();
+}
+$('add').onclick = () => { if ($('pick').value) { queue.push($('pick').value); renderQueue(); } };
+$('clear').onclick = () => { queue = []; renderQueue(); };
+$('done').onclick = () => $('secret').close();
+addEventListener('keydown', e => {
+  if (e.shiftKey && e.code === 'KeyK' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); openSecret(); }
+});
+let taps = 0, timer;
+$('title').onclick = () => {
+  clearTimeout(timer); timer = setTimeout(() => taps = 0, 1500);
+  if (++taps >= 5) { taps = 0; openSecret(); }
+};
+draw();
+</script>
+</body>
+</html>
